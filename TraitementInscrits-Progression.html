@@ -1,0 +1,510 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Formation Moodle → CSV (Inscrits + Progression)</title>
+<style>
+  :root {
+    --bg: #f4f6f9; --card: #ffffff; --ink: #1f2d3d; --muted: #6b7a8d;
+    --accent: #1f5aa8; --accent-dark: #17457f; --ok: #1e8e5a; --err: #c62828;
+    --border: #dde3ea; --drop: #eef4fb;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; padding: 2rem 1rem; background: var(--bg); color: var(--ink);
+    font-family: "Segoe UI", Roboto, Arial, sans-serif; line-height: 1.5;
+  }
+  main { max-width: 960px; margin: 0 auto; }
+  h1 { font-size: 1.5rem; margin: 0 0 .25rem; }
+  p.sub { color: var(--muted); margin: 0 0 1.5rem; }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+    padding: 1.25rem 1.5rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(31,45,61,.06);
+  }
+  .card h2 { font-size: 1.1rem; margin: 0 0 .25rem; }
+  .zones { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+  @media (max-width: 720px) { .zones { grid-template-columns: 1fr; } }
+  .dropzone {
+    border: 2px dashed var(--muted); border-radius: 10px; background: var(--drop);
+    padding: 1.75rem 1rem; text-align: center; cursor: pointer; transition: all .15s ease;
+  }
+  .dropzone.dragover { border-color: var(--accent); background: #e8f1fd; }
+  .dropzone p { margin: .25rem 0; }
+  .dropzone .big { font-size: 1rem; font-weight: 600; }
+  .muted { color: var(--muted); font-size: .85rem; }
+  .status { margin-top: .75rem; font-weight: 600; font-size: .9rem; }
+  .status.ok { color: var(--ok); }
+  .status.err { color: var(--err); }
+  fieldset { border: 1px solid var(--border); border-radius: 8px; margin: 0 0 1rem; padding: .75rem 1rem; }
+  legend { font-weight: 600; padding: 0 .4rem; }
+  .option { display: block; margin: .3rem 0; }
+  button {
+    font: inherit; background: var(--accent); color: #fff; border: none;
+    border-radius: 6px; padding: .55rem 1.2rem; cursor: pointer;
+  }
+  button:hover { background: var(--accent-dark); }
+  button:disabled { background: #b9c2cc; cursor: not-allowed; }
+  button.secondary { background: #fff; color: var(--ink); border: 1px solid var(--border); }
+  button.secondary:hover { background: var(--bg); }
+  table { border-collapse: collapse; width: 100%; font-size: .85rem; }
+  th, td { border: 1px solid var(--border); padding: .35rem .6rem; text-align: left; white-space: nowrap; }
+  th { background: var(--bg); }
+  .table-wrap { overflow: auto; max-height: 420px; }
+  .hidden { display: none; }
+  .actions { display: flex; gap: .75rem; flex-wrap: wrap; margin-top: 1rem; align-items: center; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Formation Moodle → CSV</h1>
+  <p class="sub">Déposez le tableau « Participants » (inscrits) et le tableau « Progression des participants » d'une formation Moodle : les deux jeux de données sont fusionnés par identifiant utilisateur (repli sur le nom complet) et exportés dans un unique fichier CSV. Le traitement se fait entièrement dans votre navigateur : aucun fichier n'est envoyé sur un serveur.</p>
+
+  <div class="zones">
+    <section class="card">
+      <h2>1. Inscrits</h2>
+      <p class="muted">Tableau « Participants » du cours (liste des inscrits avec cases à cocher).</p>
+      <div class="dropzone" id="dz-inscrits" role="button" tabindex="0" aria-label="Déposer ou choisir le fichier des inscrits">
+        <p class="big">Glissez-déposez le fichier <strong>.txt / .html</strong></p>
+        <p class="muted">ou cliquez pour parcourir</p>
+      </div>
+      <input type="file" id="f-inscrits" accept=".txt,.html,.htm,text/plain,text/html" hidden>
+      <p class="status" id="st-inscrits" aria-live="polite"></p>
+    </section>
+
+    <section class="card">
+      <h2>2. Progression</h2>
+      <p class="muted">Tableau « Progression des participants » (bloc Completion progress).</p>
+      <div class="dropzone" id="dz-progression" role="button" tabindex="0" aria-label="Déposer ou choisir le fichier de progression">
+        <p class="big">Glissez-déposez le fichier <strong>.txt / .html</strong></p>
+        <p class="muted">ou cliquez pour parcourir</p>
+      </div>
+      <input type="file" id="f-progression" accept=".txt,.html,.htm,text/plain,text/html" hidden>
+      <p class="status" id="st-progression" aria-live="polite"></p>
+    </section>
+  </div>
+
+  <fieldset>
+    <legend>Options du fichier CSV</legend>
+    <label class="option">Séparateur de champs :
+      <select id="opt-separateur">
+        <option value=";" selected>Point-virgule ( ; ) — Excel français</option>
+        <option value=",">Virgule ( , )</option>
+      </select>
+    </label>
+    <label class="option"><input type="checkbox" id="opt-nom" checked> Décomposer « Nom complet » en colonnes « Prénom » et « Nom »</label>
+    <label class="option"><input type="checkbox" id="opt-statut" checked> Inclure la colonne « Statut » des inscriptions</label>
+    <label class="option"><input type="checkbox" id="opt-tri"> Trier par Nom (A → Z)</label>
+    <label class="option"><input type="checkbox" id="opt-bom" checked> Ajouter le BOM UTF-8 (accents corrects dans Excel)</label>
+  </fieldset>
+
+  <section class="card hidden" id="result-card">
+    <p class="status ok" id="stats"></p>
+    <div class="table-wrap">
+      <table id="preview" aria-label="Aperçu des données fusionnées"></table>
+    </div>
+    <p class="muted" id="row-count"></p>
+    <div class="actions">
+      <button type="button" id="download">Télécharger le CSV</button>
+      <button type="button" id="reset" class="secondary">Réinitialiser</button>
+      <span class="muted" id="csv-name"></span>
+    </div>
+  </section>
+</main>
+
+<script>
+'use strict';
+
+/* ==================== Utilitaires ==================== */
+
+var HTML_ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', euro: '\u20ac' };
+
+function decodeEntities(s) {
+  return String(s).replace(/&(#[0-9]+|#[xX][0-9a-fA-F]+|[a-zA-Z]+);/g, function (all, code) {
+    if (code[0] === '#') {
+      var num = code[1] === 'x' || code[1] === 'X' ? parseInt(code.slice(2), 16) : parseInt(code.slice(1), 10);
+      return num > 0 && num <= 0x10ffff ? String.fromCodePoint(num) : all;
+    }
+    return Object.prototype.hasOwnProperty.call(HTML_ENTITIES, code) ? HTML_ENTITIES[code.toLowerCase()] : all;
+  });
+}
+
+function normaliserTexte(s) {
+  return String(s).replace(/[\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
+}
+
+function stripHtml(h) {
+  return normaliserTexte(decodeEntities(String(h).replace(/<[^>]*>/g, '')));
+}
+
+function cleNom(nom) {
+  return normaliserTexte(nom).toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+}
+
+/* ==================== Parser « Inscrits » (tableau Participants Moodle) ==================== */
+
+function nettoyerCellule(cellule) {
+  const clone = cellule.cloneNode(true);
+  clone.querySelectorAll(
+    '.userinitials, .accesshide, .sr-only, .commands, .quickediticon, ' +
+    '.form-check, script, style, i.icon, .icon, .editenrollink, .unenrollink, ' +
+    'a[data-action="showdetails"]'
+  ).forEach(el => el.remove());
+  return normaliserTexte(clone.textContent || '');
+}
+
+function extraireIdUtilisateur(ligne) {
+  const cases = ligne.querySelectorAll('input[type="checkbox"][id]');
+  for (const c of cases) {
+    const m = /^user(\d+)$/.exec(c.id);
+    if (m) return m[1];
+  }
+  return '';
+}
+
+function cellulesDeDonnees(ligne) {
+  return Array.from(ligne.querySelectorAll(':scope > td, :scope > th'))
+    .filter(c => !c.querySelector('input[type="checkbox"]'));
+}
+
+function statutCellule(cellule) {
+  const badges = cellule.querySelectorAll('.badge');
+  if (badges.length) {
+    return Array.from(badges).map(b => normaliserTexte(b.textContent)).filter(t => t).join(' / ');
+  }
+  return nettoyerCellule(cellule);
+}
+
+function parserInscritsHtml(texte) {
+  let html = texte.trim();
+  if (!/<table[\s>]/i.test(html)) html = '<table>' + html + '</table>';
+  const doc = new DOMParser().parseFromString(html, 'text/html');
+  const lignesCorps = doc.querySelectorAll('tbody tr');
+  const corps = lignesCorps.length
+    ? Array.from(lignesCorps)
+    : Array.from(doc.querySelectorAll('tr')).filter(l => !l.closest('thead'));
+  const premiere = corps[0];
+  if (!premiere) throw new Error('Aucune ligne de données trouvée dans le fichier.');
+  if (extraireIdUtilisateur(premiere) === '' || cellulesDeDonnees(premiere).length < 5) {
+    throw new Error('Le tableau ne ressemble pas à la liste des participants Moodle (lignes avec case à cocher « user… » et au moins 5 colonnes attendues).');
+  }
+  const rows = corps.map(ligne => {
+    const c = cellulesDeDonnees(ligne);
+    const cell = i => c[i] ? nettoyerCellule(c[i]) : '';
+    return {
+      id: extraireIdUtilisateur(ligne),
+      nomComplet: cell(0),
+      email: cell(1),
+      roles: cell(2),
+      groupes: cell(3),
+      dernierAcces: cell(4),
+      statut: c[5] ? statutCellule(c[5]) : ''
+    };
+  }).filter(r => r.id || r.nomComplet);
+  if (!rows.length) throw new Error('Aucun participant trouvé dans le tableau.');
+  return rows;
+}
+
+/* ==================== Parser « Progression » (bloc Completion progress) ==================== */
+
+function parserProgressionHtml(text) {
+  const rows = [];
+  const trRe = /<tr\b[^>]*>([\s\S]*?)<\/tr>/gi;
+  let m;
+  while ((m = trRe.exec(text)) !== null) {
+    const row = m[1];
+    const idMatch = row.match(/id=["']user(\d+)["']/);
+    if (!idMatch) continue;
+
+    const fullCell = row.match(/<td[^>]*col-fullname[^>]*>([\s\S]*?)<\/td>/i);
+    if (!fullCell) continue;
+    const initials = fullCell[1].match(/<span[^>]*userinitials[^>]*>([\s\S]*?)<\/span>/i);
+    let fullName = '';
+    if (initials) {
+      const title = fullCell[1].match(/title="([^"]*)"/i);
+      fullName = title ? decodeEntities(title[1]) : '';
+    }
+    if (!fullName) {
+      const withoutInitials = fullCell[1].replace(/<span[^>]*userinitials[^>]*>[\s\S]*?<\/span>/gi, '');
+      fullName = stripHtml(withoutInitials);
+    }
+    if (!fullName) continue;
+
+    const timeCell = row.match(/<td[^>]*col-timeaccess[^>]*>([\s\S]*?)<\/td>/i);
+    const progressCell = row.match(/<td[^>]*col-progress(?!bar)[^>]*>([\s\S]*?)<\/td>/i);
+
+    rows.push({
+      id: idMatch[1],
+      nomComplet: fullName,
+      visite: timeCell ? stripHtml(timeCell[1]) : '',
+      progression: progressCell ? stripHtml(progressCell[1]).replace(/\s+/g, '') : ''
+    });
+  }
+  if (!rows.length) {
+    throw new Error('Aucun participant trouvé. Vérifiez qu’il s’agit bien du tableau « Progression des participants » copié depuis Moodle.');
+  }
+  return rows;
+}
+
+/* ==================== Fusion et export CSV ==================== */
+
+function decomposerNom(nomComplet) {
+  const mots = normaliserTexte(nomComplet).split(' ').filter(Boolean);
+  if (mots.length <= 1) return [normaliserTexte(nomComplet), ''];
+  let idx = -1;
+  for (let i = 1; i < mots.length; i++) {
+    if (/\p{L}/u.test(mots[i]) && mots[i] === mots[i].toUpperCase()) { idx = i; break; }
+  }
+  if (idx === -1) idx = mots.length - 1;
+  return [mots.slice(0, idx).join(' '), mots.slice(idx).join(' ')];
+}
+
+function echapperChampCsv(valeur, separateur) {
+  const v = String(valeur == null ? '' : valeur);
+  if (v.includes(separateur) || v.includes('"') || /[\r\n]/.test(v)) {
+    return '"' + v.replace(/"/g, '""') + '"';
+  }
+  return v;
+}
+
+function fusionner(inscrits, progressions) {
+  const progParId = new Map();
+  const progParNom = new Map();
+  progressions.forEach((p, i) => {
+    if (p.id && !progParId.has(p.id)) progParId.set(p.id, i);
+    const cle = cleNom(p.nomComplet);
+    if (cle && !progParNom.has(cle)) progParNom.set(cle, i);
+  });
+  const matches = new Array(progressions.length).fill(false);
+  const lignes = inscrits.map(ins => {
+    let idx = ins.id ? progParId.get(ins.id) : undefined;
+    if (idx === undefined) {
+      const cle = cleNom(ins.nomComplet);
+      if (cle) idx = progParNom.get(cle);
+    }
+    let prog = null;
+    if (idx !== undefined) { prog = progressions[idx]; matches[idx] = true; }
+    return { ins: ins, prog: prog };
+  });
+  const orphelines = progressions.filter((p, i) => !matches[i]);
+  return { lignes: lignes, orphelines: orphelines };
+}
+
+function construireCsv(inscrits, progressions, options) {
+  const fusion = fusionner(inscrits, progressions);
+
+  const entetes = options.separerNom ? ['id', 'Prénom', 'Nom'] : ['id', 'Nom complet'];
+  entetes.push('Adresse de courriel', 'Rôles', 'Groupes', 'Dernier accès au cours');
+  if (options.inclureStatut) entetes.push('Statut');
+  entetes.push('Dernière visite', 'Progression');
+
+  const rangees = fusion.lignes.map(function (l) {
+    const ins = l.ins;
+    const prog = l.prog;
+    const row = options.separerNom ? [ins.id].concat(decomposerNom(ins.nomComplet)) : [ins.id, ins.nomComplet];
+    row.push(ins.email, ins.roles, ins.groupes, ins.dernierAcces);
+    if (options.inclureStatut) row.push(ins.statut);
+    row.push(prog ? prog.visite : '', prog ? prog.progression : '');
+    return row;
+  });
+
+  fusion.orphelines.forEach(function (prog) {
+    const row = options.separerNom ? [prog.id].concat(decomposerNom(prog.nomComplet)) : [prog.id, prog.nomComplet];
+    row.push('', '', '', '');
+    if (options.inclureStatut) row.push('');
+    row.push(prog.visite, prog.progression);
+    rangees.push(row);
+  });
+
+  if (options.tri) {
+    rangees.sort(function (a, b) {
+      const nomA = options.separerNom ? a[2] : a[1];
+      const nomB = options.separerNom ? b[2] : b[1];
+      const prenomA = options.separerNom ? a[1] : '';
+      const prenomB = options.separerNom ? b[1] : '';
+      return nomA.localeCompare(nomB, 'fr', { sensitivity: 'base' }) ||
+             prenomA.localeCompare(prenomB, 'fr', { sensitivity: 'base' });
+    });
+  }
+
+  const sep = options.separateur;
+  const csv = [entetes].concat(rangees)
+    .map(r => r.map(v => echapperChampCsv(v, sep)).join(sep))
+    .join('\r\n') + '\r\n';
+
+  const nbAssocies = fusion.lignes.filter(l => l.prog).length;
+  return {
+    entetes: entetes,
+    rangees: rangees,
+    csv: csv,
+    nbAssocies: nbAssocies,
+    nbSansProgression: fusion.lignes.length - nbAssocies,
+    nbOrphelines: fusion.orphelines.length
+  };
+}
+
+/* ==================== Interface ==================== */
+
+(function () {
+  const state = { inscrits: null, progressions: null, nomBaseInscrits: '', nomBaseProgression: '' };
+  let dernierResultat = null;
+
+  const optSeparateur = document.getElementById('opt-separateur');
+  const optNom = document.getElementById('opt-nom');
+  const optStatut = document.getElementById('opt-statut');
+  const optTri = document.getElementById('opt-tri');
+  const optBom = document.getElementById('opt-bom');
+  const resultCard = document.getElementById('result-card');
+  const statsEl = document.getElementById('stats');
+  const previewTable = document.getElementById('preview');
+  const rowCount = document.getElementById('row-count');
+  const csvName = document.getElementById('csv-name');
+  const downloadBtn = document.getElementById('download');
+  const resetBtn = document.getElementById('reset');
+
+  function options() {
+    return {
+      separateur: optSeparateur.value,
+      separerNom: optNom.checked,
+      inclureStatut: optStatut.checked,
+      tri: optTri.checked,
+      bom: optBom.checked
+    };
+  }
+
+  function showStatus(el, message, kind) {
+    el.textContent = message;
+    el.className = 'status' + (kind ? ' ' + kind : '');
+  }
+
+  function setupZone(dzId, inputId, statusId, cle, cleNomBase, parser) {
+    const dz = document.getElementById(dzId);
+    const input = document.getElementById(inputId);
+    const statusEl = document.getElementById(statusId);
+
+    dz.addEventListener('click', () => input.click());
+    dz.addEventListener('keydown', e => {
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); input.click(); }
+    });
+    ['dragenter', 'dragover'].forEach(ev =>
+      dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.add('dragover'); })
+    );
+    ['dragleave', 'drop'].forEach(ev =>
+      dz.addEventListener(ev, e => { e.preventDefault(); dz.classList.remove('dragover'); })
+    );
+    dz.addEventListener('drop', e => {
+      const f = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (f) lireFichier(f);
+    });
+    input.addEventListener('change', () => { if (input.files.length) lireFichier(input.files[0]); });
+
+    function lireFichier(file) {
+      const reader = new FileReader();
+      reader.onload = function () {
+        try {
+          state[cle] = parser(String(reader.result));
+          state[cleNomBase] = file.name.replace(/\.[^.]*$/, '') || cle;
+          showStatus(statusEl, state[cle].length + ' ligne(s) lue(s).', 'ok');
+        } catch (err) {
+          state[cle] = null;
+          showStatus(statusEl, err.message, 'err');
+        }
+        render();
+      };
+      reader.onerror = function () { showStatus(statusEl, 'Impossible de lire le fichier.', 'err'); };
+      reader.readAsText(file, 'UTF-8');
+    }
+  }
+
+  setupZone('dz-inscrits', 'f-inscrits', 'st-inscrits', 'inscrits', 'nomBaseInscrits', parserInscritsHtml);
+  setupZone('dz-progression', 'f-progression', 'st-progression', 'progressions', 'nomBaseProgression', parserProgressionHtml);
+
+  function nomCsv() {
+    if (state.inscrits && state.progressions) return 'inscrits-progression.csv';
+    if (state.inscrits) return (state.nomBaseInscrits || 'inscrits') + '.csv';
+    return (state.nomBaseProgression || 'progression') + '.csv';
+  }
+
+  function render() {
+    const inscrits = state.inscrits || [];
+    const progressions = state.progressions || [];
+    if (!state.inscrits && !state.progressions) {
+      resultCard.classList.add('hidden');
+      return;
+    }
+
+    dernierResultat = construireCsv(inscrits, progressions, options());
+
+    const parties = [];
+    if (state.inscrits) parties.push(inscrits.length + ' inscrit(s)');
+    if (state.progressions) parties.push(progressions.length + ' progression(s)');
+    let txt = parties.join(' + ') + ' lus. ';
+    if (state.inscrits && state.progressions) {
+      txt += dernierResultat.nbAssocies + ' participant(s) associé(s), '
+        + dernierResultat.nbSansProgression + ' sans progression, '
+        + dernierResultat.nbOrphelines + ' progression(s) sans inscrit.';
+    }
+    statsEl.textContent = txt;
+
+    const head = document.createElement('thead');
+    const headRow = document.createElement('tr');
+    dernierResultat.entetes.forEach(h => {
+      const th = document.createElement('th');
+      th.textContent = h;
+      headRow.appendChild(th);
+    });
+    head.appendChild(headRow);
+    const body = document.createElement('tbody');
+    const maxPreview = 20;
+    dernierResultat.rangees.slice(0, maxPreview).forEach(r => {
+      const tr = document.createElement('tr');
+      r.forEach(v => {
+        const td = document.createElement('td');
+        td.textContent = v;
+        tr.appendChild(td);
+      });
+      body.appendChild(tr);
+    });
+    previewTable.innerHTML = '';
+    previewTable.appendChild(head);
+    previewTable.appendChild(body);
+    rowCount.textContent = dernierResultat.rangees.length > maxPreview
+      ? 'Aperçu des ' + maxPreview + ' premières lignes sur ' + dernierResultat.rangees.length + '.'
+      : dernierResultat.rangees.length + ' ligne(s) de données.';
+    csvName.textContent = 'Fichier produit : ' + nomCsv();
+    resultCard.classList.remove('hidden');
+  }
+
+  downloadBtn.addEventListener('click', function () {
+    if (!dernierResultat) return;
+    const content = options().bom ? '\ufeff' + dernierResultat.csv : dernierResultat.csv;
+    const blob = new Blob([content], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = nomCsv();
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(a.href);
+  });
+
+  resetBtn.addEventListener('click', function () {
+    state.inscrits = null;
+    state.progressions = null;
+    state.nomBaseInscrits = '';
+    state.nomBaseProgression = '';
+    dernierResultat = null;
+    document.getElementById('f-inscrits').value = '';
+    document.getElementById('f-progression').value = '';
+    showStatus(document.getElementById('st-inscrits'), '', '');
+    showStatus(document.getElementById('st-progression'), '', '');
+    resultCard.classList.add('hidden');
+  });
+
+  [optSeparateur, optNom, optStatut, optTri, optBom].forEach(el =>
+    el.addEventListener('change', render)
+  );
+})();
+</script>
+</body>
+</html>
